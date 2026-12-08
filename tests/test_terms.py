@@ -110,3 +110,35 @@ def test_transliteration_basics():
 def test_terms_kept_in_latin_stay_latin_in_the_plural():
     assert SPEAK("نستخدم Helm Charts و Lambda") == "نستخدم Helm Charts و Lambda"
     assert SPEAK("كل الـ Charts") == "كل ال Charts"
+
+
+@pytest.mark.parametrize("text, spoken", [
+    # a conjunction or preposition glued to an English term used to hide the term from the
+    # reader, so "وnpm" reached the model in Latin letters (Jenkins EP01: وnpm، وdocker، وkubectl)
+    ("بينادي على maven، وnpm، وdocker.", "بينادي على مايفن، وإن بي إم، ودوكر."),
+    ("فdocker بيشتغل", "فدوكر بيشتغل"),
+    ("وبpython كمان", "وببايثون كمان"),
+    ("بالـ shell وpython وlinux", "بالشيل وبايثون ولينكس"),
+    ("وال code وبال docker وللـ image", "والكود وبالدوكر وللإيميدج"),
+    ("jenkins و docker", "جينكينز و دوكر"),
+])
+def test_glued_conjunction_before_a_term(text, spoken):
+    assert SPEAK(text) == spoken
+
+
+def test_glued_conjunction_before_an_unknown_term_stays_a_separate_word():
+    assert TermReader(unknown="latin").read("وZorblax") == "و Zorblax"
+
+
+def test_arabic_words_that_start_with_waw_are_untouched():
+    assert SPEAK("وعندنا code ووقت") == "وعندنا كود ووقت"
+
+
+@pytest.mark.parametrize("text, spoken", [
+    ("الـ controller والـ executor", "الكونترولر والإجزيكيوتور"),
+    ("الـ workspace بتاع الـ runner", "الورك سبيس بتاع الرانر"),
+    ("الـ credentials والـ checklist", "الكريدينشيالز والتشيك ليست"),
+    ("pipeline as code", "بايب لاين آز كود"),
+])
+def test_ci_server_terms(text, spoken):
+    assert SPEAK(text) == spoken

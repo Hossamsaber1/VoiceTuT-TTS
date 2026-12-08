@@ -283,6 +283,27 @@ blue-green => بلو جرين
 canary => كاناري
 feature flag => فيتشر فلاج
 hotfix => هوت فيكس
+# CI servers (Jenkins and friends); first needed in the Jenkins course, EP01
+controller => كونترولر
+executor => إجزيكيوتور
+workspace => ورك سبيس
+runner => رانر
+orchestrator => أوركستريتور
+approval => أبروفال
+credential => كريدينشيال
+credentials => كريدينشيالز
+checklist => تشيك ليست
+scan => سكان
+integration => إنتجريشن
+maintenance => مينتيننس
+pipeline as code => بايب لاين آز كود
+history => هيستوري
+mix => ميكس
+mainframe => مين فريم
+enterprise => إنتربرايز
+telco => تيلكو
+telcos => تيلكوز
+playlist => بلاي ليست
 
 # ---------------------------------------------------------------- containers & orchestration
 docker => دوكر

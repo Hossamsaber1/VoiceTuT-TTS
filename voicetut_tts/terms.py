@@ -49,9 +49,12 @@ _LETTERS_DIGITS = re.compile(r"([A-Za-z]{1,5})(\d{1,3})")
 _CAMEL = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 # Arabic article written before an English term, spaced or joined, with or without tatweel:
 # "ال code", "الـ code", "لل image", "للـ image", "بال X", "فال X", "وال X", "للimage", "الcode",
-# and the one-letter prepositions with tatweel: "بـ Docker", "لـ Tokens", "كـ Code"
+# the one-letter prepositions with tatweel: "بـ Docker", "لـ Tokens", "كـ Code", and the
+# conjunctions glued to a term: "وnpm", "فdocker", "وبpython" (read as "وإن بي إم", "فدوكر");
+# a spaced "و docker" stays a word of its own, as before
 _ARTICLE_EN = re.compile(
-    rf"(?<![{_AR}])(?:([وفبك]?ال|[وف]?لل|[وف]?بال)ـ?|([وف]?[بلك])ـ?)\s*(?=[A-Za-z.])")
+    rf"(?<![{_AR}])(?:(?:([وفبك]?ال|[وف]?لل|[وف]?بال)ـ?|([وف]?[بلك])ـ?)\s*(?=[A-Za-z.])"
+    rf"|([وف])(?=[A-Za-z]))")
 _MARK = "⁣"                                     # invisible separator, removed again
 
 
@@ -194,7 +197,7 @@ class TermReader:
 
     def read(self, text: str, report: Optional[List[Tuple[str, str, str]]] = None) -> str:
         # "لل code", "الـ image", "للimage": mark the Arabic article in front of an English term
-        text = _ARTICLE_EN.sub(lambda m: (m.group(1) or m.group(2)) + _MARK, text)
+        text = _ARTICLE_EN.sub(lambda m: (m.group(1) or m.group(2) or m.group(3)) + _MARK, text)
 
         def lex(m):
             reading = self._rules[m.group(0).lower()]
