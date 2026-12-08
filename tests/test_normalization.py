@@ -210,3 +210,13 @@ def test_plan_chunks_character_budget():
     chunks = plan_chunks(long, first_max=110, max_chars=220)
     assert len(chunks[0][0]) <= 110 and all(len(c) <= 220 for c, _ in chunks)
     assert "".join(c for c, _ in chunks).replace(" ", "").replace("،", "") == long.replace(" ", "").replace("،", "")
+
+
+def test_arabic_presentation_forms_are_folded_to_plain_letters():
+    from voicetut_tts.normalization import ArabicNormalizer, fold_presentation_forms
+    shaped = "اﻟﺴﻼم ﻋﻠﻴﻜﻢ ورﺣﻤﺔ اﻟﻠﻪ ﻻ"
+    assert fold_presentation_forms(shaped) == "السلام عليكم ورحمة الله لا"
+    assert fold_presentation_forms("﻿نص عادي") == "نص عادي"
+    assert fold_presentation_forms("Docker و نص عادي") == "Docker و نص عادي"
+    out = ArabicNormalizer()(shaped)
+    assert not any(0xFB50 <= ord(c) <= 0xFEFF for c in out)

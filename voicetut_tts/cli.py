@@ -3,12 +3,14 @@
 
     voicetut --text "ازيك عامل ايه؟" --speaker Mohammed --output out.wav
     voicetut --text "..." --ref_audio me.wav --ref_text "..." --output o.wav
+    voicetut --text "..." --speaker Mohammed --lexicon course_terms.txt
     voicetut --list-speakers
 """
 
 import argparse
 
 from .engine import VoiceTutTTS, GenerationParams, DEFAULT_REPO
+from .normalization import NormalizerConfig
 
 
 def main():
@@ -28,11 +30,15 @@ def main():
     p.add_argument("--guidance_scale", type=float, default=2.0)
     p.add_argument("--speed", type=float, default=1.0)
     p.add_argument("--no-normalize", action="store_true", help="Disable text normalization.")
+    p.add_argument("--lexicon", default=None,
+                   help="Pronunciation rules file, one 'term => reading' per line.")
     p.add_argument("--stream", action="store_true", help="Stream long text sentence by sentence.")
     p.add_argument("--device", default=None)
     args = p.parse_args()
 
-    tts = VoiceTutTTS.from_pretrained(args.model, device=args.device, language=args.language)
+    norm_cfg = NormalizerConfig(lexicon_path=args.lexicon, speak_terms=True) if args.lexicon else None
+    tts = VoiceTutTTS.from_pretrained(args.model, device=args.device, language=args.language,
+                                      normalizer_config=norm_cfg)
 
     if args.list_speakers:
         for s in tts.list_speakers():
