@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install (no model needed for the tests)
+        run: |
+          sudo apt-get update && sudo apt-get install -y libsndfile1
+          pip install -e ".[web,dev]"
+      - name: Test
+        run: pytest -q
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Type-check and build
+        run: npm run build
+      - name: The committed UI build matches the sources
+        working-directory: .
+        run: |
+          git add -N voicetut_tts/webui
+          git diff --exit-code --stat -- voicetut_tts/webui || {
+            echo "::error::voicetut_tts/webui is out of date. Run 'cd web && npm run build' and commit the result."
+            exit 1
+          }
