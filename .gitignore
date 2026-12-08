@@ -18,3 +18,12 @@ web/dist/
 # kept local, not in the public repo
 PUBLISH.md
 generate_samples.py
+/voicetut_tts/local_voices/
+
+# local tool state and caches
+.impeccable/
+.claude/
+.ruff_cache/
+.mypy_cache/
+.cache/
+*.log

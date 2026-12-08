@@ -1,0 +1,11 @@
+# Store text with LF in the repository; Windows checkouts get CRLF in the working tree.
+# This also hides line-ending-only "changes" from git status and diffs.
+* text=auto
+
+*.wav binary
+*.mp3 binary
+*.png binary
+*.woff2 binary
+*.ipynb text eol=lf
+*.sh text eol=lf
+Dockerfile text eol=lf

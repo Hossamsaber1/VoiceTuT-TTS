@@ -1,0 +1,76 @@
+# docker compose up --build                    -> real model on an NVIDIA GPU
+# docker compose --profile preview up --build voicetut-preview -> model-free preview, no GPU
+x-common: &common
+  ports:
+    - "${VOICETUT_PORT:-7860}:7860"
+  restart: unless-stopped
+  volumes:
+    - huggingface-cache:/root/.cache/huggingface
+    # live code + your own voices (voicetut_tts/local_voices) without rebuilding
+    - ./voicetut_tts:/app/voicetut_tts:ro
+
+services:
+  voicetut-tts:
+    <<: *common
+    build:
+      context: .
+      args:
+        INSTALL_OMNIVOICE: "true"
+    image: voicetut-tts:local
+    environment:
+      VOICETUT_MOCK: "0"
+      VOICETUT_PORT: "7860"
+      # Hugging Face repo id or a checkpoint path mounted into the container
+      VOICETUT_CKPT: ${VOICETUT_CKPT:-}
+      # "user:password" to require a login before anyone on your network can use it
+      VOICETUT_AUTH: ${VOICETUT_AUTH:-}
+      # pronunciation rules file inside the container, e.g. /app/voicetut_tts/local_voices/lexicon.txt
+      VOICETUT_LEXICON: ${VOICETUT_LEXICON:-}
+      # takes per chunk for reference voices; the one closest to the reference is kept
+      VOICETUT_TAKES: ${VOICETUT_TAKES:-3}
+      # GPU memory this container may use, in GB (empty or 0 = no cap)
+      VOICETUT_MAX_VRAM_GB: ${VOICETUT_MAX_VRAM_GB:-4}
+      # where the voice check (ECAPA) runs: auto, cuda or cpu
+      VOICETUT_VOICECHECK_DEVICE: ${VOICETUT_VOICECHECK_DEVICE:-auto}
+      PYTORCH_CUDA_ALLOC_CONF: ${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
+    gpus: all
+
+  # Test bench for experiments, diagnostics and test renders, so they never queue behind
+  # (or restart) the server you are recording with on 7860:
+  #   docker compose --profile lab up -d voicetut-lab     -> http://localhost:7861
+  #   docker compose stop voicetut-lab                    -> frees its GPU memory
+  # 7860 (4 GB cap) + lab (3 GB cap) fit together on an 8 GB card.
+  voicetut-lab:
+    <<: *common
+    profiles: ["lab"]
+    image: voicetut-tts:local
+    container_name: voicetut-lab
+    ports:
+      - "${VOICETUT_LAB_PORT:-7861}:7860"
+    environment:
+      VOICETUT_MOCK: "0"
+      VOICETUT_PORT: "7860"
+      VOICETUT_CKPT: ${VOICETUT_CKPT:-}
+      VOICETUT_AUTH: ${VOICETUT_AUTH:-}
+      VOICETUT_LEXICON: ${VOICETUT_LEXICON:-}
+      VOICETUT_TAKES: ${VOICETUT_TAKES:-3}
+      VOICETUT_MAX_VRAM_GB: ${VOICETUT_LAB_MAX_VRAM_GB:-3}
+      VOICETUT_VOICECHECK_DEVICE: ${VOICETUT_VOICECHECK_DEVICE:-auto}
+      PYTORCH_CUDA_ALLOC_CONF: ${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
+    gpus: all
+
+  voicetut-preview:
+    <<: *common
+    profiles: ["preview"]
+    build:
+      context: .
+      args:
+        INSTALL_OMNIVOICE: "false"
+    image: voicetut-tts:preview
+    environment:
+      VOICETUT_MOCK: "1"
+      VOICETUT_PORT: "7860"
+      VOICETUT_AUTH: ${VOICETUT_AUTH:-}
+
+volumes:
+  huggingface-cache:

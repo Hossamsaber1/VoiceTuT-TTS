@@ -30,8 +30,13 @@ dependencies = [
 [project.optional-dependencies]
 # `omnivoice` is intentionally absent (PyPI forbids git+ URLs in metadata). Install it with:
 #     pip install git+https://github.com/k2-fsa/OmniVoice.git
-web = ["gradio>=5.16.1,<6", "uvicorn"]
-dev = ["pytest"]
+# Gradio 5 and 6 both work; OmniVoice pulls Gradio 6, so allow it instead of fighting it.
+web = ["gradio>=5.16.1,<7", "uvicorn"]
+# better resampling / filtering in `voicetut-voice prepare` (falls back to numpy without it)
+# scipy: better filters in `voicetut-voice prepare`; speechbrain: the voice check that keeps
+# the take closest to your reference (GenerationParams.takes / "Voice match" in the UI)
+voice = ["scipy", "speechbrain"]
+dev = ["pytest", "httpx", "scipy"]
 
 [project.urls]
 Homepage = "https://github.com/MohammedAly22/voicetut-tts"
@@ -40,10 +45,14 @@ Repository = "https://github.com/MohammedAly22/voicetut-tts"
 
 [project.scripts]
 voicetut = "voicetut_tts.cli:main"
+voicetut-voice = "voicetut_tts.voiceprep:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [tool.setuptools.packages.find]
 include = ["voicetut_tts*"]
 
 [tool.setuptools.package-data]
-voicetut_tts = ["data/*.csv", "webui/*", "webui/ui/*"]
+voicetut_tts = ["data/*.csv", "data/*.txt", "webui/*", "webui/ui/*"]
 # data/names_en_ar.csv + the prebuilt web UI (built from web/ by `npm run build`)
