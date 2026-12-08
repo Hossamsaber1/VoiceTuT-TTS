@@ -56,18 +56,17 @@ class SpeakerRegistry:
         self.base_dir = os.path.dirname(os.path.abspath(references_path))
         self._by_key: Dict[str, Speaker] = {}
         self._ordered: List[Speaker] = []
-        self._load()
+        self.load_file(references_path)
 
-    def _load(self) -> None:
-        if not os.path.exists(self.references_path):
-            raise FileNotFoundError(f"references.json not found: {self.references_path}")
-        with open(self.references_path, encoding="utf-8") as f:
+    def load_file(self, references_path: str) -> None:
+        base_dir = os.path.dirname(os.path.abspath(references_path))
+        with open(references_path, encoding="utf-8") as f:
             for e in json.load(f):
                 audio = e["audio_path"]
                 if not os.path.isabs(audio):
                     # resolve relative to the references.json location
-                    cand = os.path.join(self.base_dir, os.path.basename(audio))
-                    audio = cand if os.path.exists(cand) else os.path.join(self.base_dir, audio)
+                    cand = os.path.join(base_dir, os.path.basename(audio))
+                    audio = cand if os.path.exists(cand) else os.path.join(base_dir, audio)
                 spk = Speaker(
                     speaker_id=e["speaker_id"],
                     speaker_name=e["speaker_name"],

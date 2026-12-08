@@ -37,7 +37,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
 
@@ -73,6 +73,12 @@ class GenerationParams:
     layer_penalty_factor: float = 5.0
     position_temperature: float = 5.0
     class_temperature: float = 0.0
+    # --- applied by VoiceTut itself, not passed to the model
+    seed: Optional[int] = None      # same seed + same text -> the same take (re-render one part)
+    pause_scale: float = 1.0        # stretch/shrink every pause between chunks (1.3 = calmer pace)
+    level_match: bool = True        # even out loudness between chunks of one take
+    takes: int = 1                  # >1: generate each chunk N times, keep the one closest to
+                                    # the reference voice (needs speechbrain, see voicecheck.py)
 
     def as_kwargs(self) -> dict:
         return {
@@ -154,13 +160,18 @@ def _is_fragment(seg: str, min_chars: int) -> bool:
     return len(seg) < min_chars and not seg.rstrip().endswith((".", "!", "?", "؟"))
 
 
+def _end_sentence(text: str) -> str:
+    text = text.rstrip(" ،,;؛:")
+    return text if text.endswith((".", "!", "?", "؟", "…")) else text + "."
+
+
 def _join(a: str, b: str) -> str:
     a = a.rstrip("،, ")
     return f"{a} {b}" if a.endswith((".", "!", "?", "؟")) else f"{a.rstrip('.')}، {b}"
 
 
 def plan_chunks(text: str, first_max: int = 110, max_chars: int = 220,
-                min_chars: int = 25) -> List[Tuple[str, float]]:
+                min_chars: int = 25, pack_lines: bool = False) -> List[Tuple[str, float]]:
     """Plan synthesis chunks by character budget, honouring the writer's pauses.
 
     * Blank lines, line breaks and ellipses ("...", "…") are pauses: they end a chunk and
@@ -170,6 +181,11 @@ def plan_chunks(text: str, first_max: int = 110, max_chars: int = 220,
       then clause, then word boundaries only when needed.
     * Fragments shorter than `min_chars` (e.g. "فاا...") are merged into the next chunk
       with a comma, because tiny generations sound unnatural.
+    * ``pack_lines=True`` (used for cloned voices) also packs consecutive lines and paragraphs
+      into one chunk, each ended with a full stop, up to the budget. A cloned voice drifts
+      most in short generations (one 2-second line on its own can come out in a different
+      voice), so fewer, longer chunks keep every sentence in the reference voice. The
+      model's own sentence pause then replaces the planned silence inside a chunk.
 
     Returns ``[(chunk_text, pause_seconds_after), ...]``; the last pause is 0.
     """
@@ -202,6 +218,13 @@ def plan_chunks(text: str, first_max: int = 110, max_chars: int = 220,
     chunks: List[Tuple[str, float]] = []
     for seg, pause in merged:
         budget = first_max if not chunks else max_chars
+        if pack_lines and chunks:
+            prev, _prev_pause = chunks[-1]
+            prev_budget = first_max if len(chunks) == 1 else max_chars
+            joined = f"{_end_sentence(prev)} {seg}"
+            if len(joined) <= prev_budget:
+                chunks[-1] = (joined, pause)
+                continue
         if len(seg) <= budget:
             chunks.append((seg, pause))
             continue
@@ -221,10 +244,66 @@ def plan_chunks(text: str, first_max: int = 110, max_chars: int = 220,
     return chunks
 
 
+_UNSET = object()
+
+
+def _no_progress(event: dict) -> None:
+    pass
+
+
 def with_pause(wav: np.ndarray, sr: int, pause: float) -> np.ndarray:
     if pause <= 0:
         return wav
     return np.concatenate([np.asarray(wav, dtype=np.float32), np.zeros(int(sr * pause), dtype=np.float32)])
+
+
+def _prepare_join(wav: np.ndarray, sr: int, *, previous: bool, following: bool) -> np.ndarray:
+    samples = np.asarray(wav, dtype=np.float32).copy()
+    active = np.flatnonzero(np.abs(samples) > 0.001)
+    if active.size:
+        margin = round(0.03 * sr)
+        start = max(0, int(active[0]) - margin) if previous else 0
+        end = min(samples.size, int(active[-1]) + 1 + margin) if following else samples.size
+        samples = samples[start:end].copy()
+    fade = min(round(0.004 * sr), samples.size // 2)
+    if fade > 1:
+        ramp = np.linspace(0, 1, fade, dtype=np.float32)
+        if previous:
+            samples[:fade] *= ramp
+        if following:
+            samples[-fade:] *= ramp[::-1]
+    return samples
+
+
+def _active_rms(wav: np.ndarray, threshold: float = 0.01) -> float:
+    """RMS of the voiced part only, so pauses don't pull the level down."""
+    samples = np.asarray(wav, dtype=np.float32)
+    voiced = samples[np.abs(samples) > threshold]
+    return float(np.sqrt(np.mean(voiced ** 2))) if voiced.size else 0.0
+
+
+def match_levels(pieces: List[np.ndarray], target: Optional[float] = None,
+                 max_gain: float = 2.0) -> Tuple[List[np.ndarray], Optional[float]]:
+    """Scale each chunk so its speech has the same loudness (`target` RMS, or the median of
+    the chunks). Gain is limited to 1/max_gain..max_gain and peaks are kept below 0.99, so a
+    whisper is never blown up into noise. Returns the pieces and the target used."""
+    levels = [_active_rms(p) for p in pieces]
+    voiced = [lv for lv in levels if lv > 0]
+    if target is None:
+        if not voiced:
+            return pieces, None
+        target = float(np.median(voiced))
+    out = []
+    for piece, level in zip(pieces, levels):
+        piece = np.asarray(piece, dtype=np.float32)
+        if level > 0:
+            gain = float(np.clip(target / level, 1 / max_gain, max_gain))
+            peak = float(np.abs(piece).max()) * gain
+            if peak > 0.99:
+                gain *= 0.99 / peak
+            piece = piece * gain
+        out.append(piece)
+    return out, target
 
 
 def resolve_language(language: Optional[str]) -> str:
@@ -253,7 +332,7 @@ class VoiceTutTTS:
         self.model = model
         self.sampling_rate = model.sampling_rate
         self.registry = registry
-        self.normalizer = normalizer or ArabicNormalizer()
+        self.normalizer = normalizer or ArabicNormalizer(NormalizerConfig(speak_terms=True))
         self.language = resolve_language(language)
 
     # ------------------------------------------------------------------ loading
@@ -301,7 +380,7 @@ class VoiceTutTTS:
             log.warning("No references.json found — built-in speakers disabled "
                         "(custom voice cloning still works).")
 
-        norm = ArabicNormalizer(normalizer_config) if normalizer_config else ArabicNormalizer()
+        norm = ArabicNormalizer(normalizer_config or NormalizerConfig(speak_terms=True))
         return cls(model, registry=registry, normalizer=norm, language=language)
 
     @staticmethod
@@ -347,15 +426,86 @@ class VoiceTutTTS:
             raise FileNotFoundError(f"ref_audio not found: {ref_audio}")
         return ref_audio, ref_text, instruct
 
+    def _clone_reference(self, ref_audio, ref_text, chunk_count):
+        prepare = getattr(self.model, "create_voice_clone_prompt", None)
+        if ref_audio is None or chunk_count < 2 or not callable(prepare):
+            return None
+        # OmniVoice encodes the reference with autograd on: the float32 codec keeps every
+        # activation for a backward pass that never comes (~2.5 GB for a 10 s clip), which
+        # was the peak of a whole episode. Inference needs no gradients.
+        try:
+            import torch
+        except ImportError:                     # fake backbones in tests
+            return prepare(ref_audio=ref_audio, ref_text=ref_text)
+        with torch.no_grad():
+            return prepare(ref_audio=ref_audio, ref_text=ref_text)
+
+    @staticmethod
+    def _seed(seed: int) -> None:
+        try:
+            import torch
+        except ImportError:                     # fake backbones in tests
+            return
+        torch.manual_seed(int(seed))
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(int(seed))
+
+    def _voice_reference(self, params, ref_audio, emit) -> Tuple[Optional[np.ndarray], int]:
+        """The reference embedding for best-of-N takes, and the takes that will really run
+        (1 without a reference voice or without the speaker checker)."""
+        takes = max(1, int(params.takes))
+        if takes < 2 or ref_audio is None:
+            return None, 1
+        from . import voicecheck
+        if getattr(voicecheck, "_embedder", None) is None and not getattr(voicecheck, "_failed", False):
+            emit({"stage": "loading"})
+        ref = voicecheck.reference_embedding(ref_audio)
+        return (ref, takes) if ref is not None else (None, 1)
+
+    def _generate_best(self, text, language, ref_audio, ref_text, instruct, params,
+                       normalize, *, clone_prompt=None, voice_ref=_UNSET, emit=None,
+                       chunk: int = 1, chunks_total: int = 1) -> np.ndarray:
+        """One chunk; with ``params.takes > 1`` and a reference voice, the take that the
+        speaker check scores closest to the reference. `emit` gets a progress event before
+        and after every take."""
+        emit = emit or _no_progress
+        if voice_ref is _UNSET:
+            voice_ref, _ = self._voice_reference(params, ref_audio, emit)
+        takes = max(1, int(params.takes)) if voice_ref is not None else 1
+        where = {"chunk": chunk, "chunks_total": chunks_total, "takes": takes}
+        if voice_ref is None:
+            emit({"stage": "take", "take": 1, **where})
+            wav = self._generate_one(text, language, ref_audio, ref_text, instruct, params,
+                                     normalize, clone_prompt=clone_prompt)
+            emit({"stage": "take_done", "take": 1, "score": None, **where})
+            return wav
+        from . import voicecheck
+        best, best_score, scores = None, -2.0, []
+        base = params.seed if params.seed is not None else int(np.random.randint(0, 1_000_000))
+        for k in range(takes):
+            emit({"stage": "take", "take": k + 1, **where})
+            wav = self._generate_one(text, language, ref_audio, ref_text, instruct, params,
+                                     normalize, clone_prompt=clone_prompt, seed=base + k)
+            emit({"stage": "checking", "take": k + 1, **where})
+            sc = voicecheck.score(np.asarray(wav, dtype=np.float32), self.sampling_rate, voice_ref)
+            scores.append(round(sc, 3))
+            emit({"stage": "take_done", "take": k + 1, "score": round(sc, 3), **where})
+            if sc > best_score:
+                best, best_score = wav, sc
+        log.info(f"voice check {scores} -> kept {best_score:.3f} for: {text[:40]}")
+        return best
+
     # ------------------------------------------------------------------ core generate
     def _generate_one(self, text, language, ref_audio, ref_text, instruct, params,
-                      normalize) -> np.ndarray:
+                      normalize, *, clone_prompt=None, seed=None) -> np.ndarray:
         if normalize:
             text = self.normalizer.normalize(text, language=language)
-        audios = self.model.generate(
-            text=text, language=language, ref_audio=ref_audio, ref_text=ref_text,
-            instruct=instruct, **params.as_kwargs(),
-        )
+        seed = params.seed if seed is None else seed
+        if seed is not None:
+            self._seed(seed)
+        voice = (dict(ref_audio=ref_audio, ref_text=ref_text, instruct=instruct)
+                 if clone_prompt is None else dict(voice_clone_prompt=clone_prompt))
+        audios = self.model.generate(text=text, language=language, **voice, **params.as_kwargs())
         return audios[0]
 
     def synthesize(
@@ -370,6 +520,7 @@ class VoiceTutTTS:
         normalize: bool = True,
         output: Optional[str] = None,
         params: Optional[GenerationParams] = None,
+        on_progress: Optional[Callable[[dict], None]] = None,
         **param_overrides,
     ) -> np.ndarray:
         """
@@ -379,23 +530,53 @@ class VoiceTutTTS:
         Voice mode (pick one): speaker=... | ref_audio=...(+ref_text) | instruct=...
         Generation knobs: pass a GenerationParams, or override fields via kwargs
         (e.g. num_step=48, speed=1.1).
+
+        `on_progress(event)` (optional) is called with small dicts as the work moves on:
+        ``preparing`` -> (``loading``) -> ``planned`` {chunks_total, takes} -> per take
+        ``take`` / ``checking`` / ``take_done`` {chunk, chunks_total, take, takes, score} ->
+        ``chunk_done`` {chunk, audio_seconds} -> ``finishing`` -> ``done`` {audio_seconds}.
         """
         if not text or not text.strip():
             raise ValueError("text is empty.")
+        emit = on_progress or _no_progress
+        emit({"stage": "preparing"})
         lang = resolve_language(language or self.language)
         params = self._merge_params(params, param_overrides)
         ra, rt, ins = self._resolve_voice(speaker, ref_audio, ref_text, instruct)
+        # Any reference voice (an uploaded clip or a saved speaker such as your own voice)
+        # gets long chunks, one shared voice prompt and tight joins, so the voice and pace
+        # stay the same from the first sentence to the last.
+        cloned = ra is not None
 
-        chunks = plan_chunks(text)
-        if len(chunks) == 1:
-            wav = self._generate_one(chunks[0][0], lang, ra, rt, ins, params, normalize)
-        else:   # long text / explicit pauses: generate chunk by chunk and join with real silences
-            wav = np.concatenate([
-                with_pause(self._generate_one(chunk, lang, ra, rt, ins, params, normalize), self.sampling_rate, pause)
-                for chunk, pause in chunks
-            ])
+        chunks = (plan_chunks(text, first_max=260, max_chars=260, pack_lines=True) if cloned
+                  else plan_chunks(text))
+        voice_ref, takes = self._voice_reference(params, ra, emit)
+        emit({"stage": "planned", "chunks_total": len(chunks), "takes": takes})
+        n = len(chunks)
+        if n == 1:
+            wav = self._generate_best(chunks[0][0], lang, ra, rt, ins, params, normalize,
+                                      voice_ref=voice_ref, emit=emit)
+            emit({"stage": "chunk_done", "chunk": 1, "audio_seconds": len(wav) / self.sampling_rate})
+        else:
+            prompt = self._clone_reference(ra, rt, n) if cloned else None
+            pieces = []
+            for index, (chunk, pause) in enumerate(chunks):
+                piece = self._generate_best(chunk, lang, ra, rt, ins, params, normalize, clone_prompt=prompt,
+                                            voice_ref=voice_ref, emit=emit, chunk=index + 1, chunks_total=n)
+                if cloned:
+                    piece = _prepare_join(piece, self.sampling_rate, previous=index > 0,
+                                          following=index + 1 < n)
+                pieces.append(piece)
+                emit({"stage": "chunk_done", "chunk": index + 1,
+                      "audio_seconds": len(piece) / self.sampling_rate + pause * params.pause_scale})
+            emit({"stage": "finishing"})
+            if params.level_match:
+                pieces, _ = match_levels(pieces)
+            wav = np.concatenate([with_pause(piece, self.sampling_rate, pause * params.pause_scale)
+                                  for piece, (_c, pause) in zip(pieces, chunks)])
         if output:
             self.save(wav, output)
+        emit({"stage": "done", "audio_seconds": len(wav) / self.sampling_rate})
         return wav
 
     # ------------------------------------------------------------------ streaming
@@ -412,6 +593,7 @@ class VoiceTutTTS:
         first_chars: int = 110,
         max_chars: int = 220,
         params: Optional[GenerationParams] = None,
+        on_progress: Optional[Callable[[dict], None]] = None,
         **param_overrides,
     ) -> Iterator[Tuple[int, np.ndarray]]:
         """
@@ -423,13 +605,35 @@ class VoiceTutTTS:
         """
         if not text or not text.strip():
             return
+        emit = on_progress or _no_progress
+        emit({"stage": "preparing"})
         lang = resolve_language(language or self.language)
         params = self._merge_params(params, param_overrides)
         ra, rt, ins = self._resolve_voice(speaker, ref_audio, ref_text, instruct)
 
-        for chunk, pause in plan_chunks(text, first_max=first_chars, max_chars=max_chars):
-            wav = self._generate_one(chunk, lang, ra, rt, ins, params, normalize)
-            yield self.sampling_rate, with_pause(wav, self.sampling_rate, pause)
+        cloned = ra is not None
+        chunks = plan_chunks(text, first_max=first_chars, max_chars=max_chars, pack_lines=cloned)
+        n = len(chunks)
+        voice_ref, takes = self._voice_reference(params, ra, emit)
+        emit({"stage": "planned", "chunks_total": n, "takes": takes})
+        prompt = self._clone_reference(ra, rt, n) if cloned else None
+        level = None                                # loudness of the first chunk sets the take
+        total = 0.0
+        for index, (chunk, pause) in enumerate(chunks):
+            wav = self._generate_best(chunk, lang, ra, rt, ins, params, normalize, clone_prompt=prompt,
+                                      voice_ref=voice_ref, emit=emit, chunk=index + 1, chunks_total=n)
+            if cloned:
+                wav = _prepare_join(wav, self.sampling_rate, previous=index > 0,
+                                    following=index + 1 < n)
+            if params.level_match:
+                (wav,), level = match_levels([wav], target=level)
+            out = with_pause(wav, self.sampling_rate, pause * params.pause_scale)
+            total += len(out) / self.sampling_rate
+            emit({"stage": "chunk_done", "chunk": index + 1, "audio_seconds": len(out) / self.sampling_rate})
+            if index + 1 == n:
+                emit({"stage": "finishing"})
+            yield self.sampling_rate, out
+        emit({"stage": "done", "audio_seconds": total})
 
     def synthesize_long(self, text: str, output: str, **kwargs) -> np.ndarray:
         """Stream-generate long text and concatenate the chunks (pauses included) into one WAV."""
