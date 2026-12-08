@@ -45,15 +45,18 @@ const Editor = forwardRef<
   EditorHandle,
   {
     text: string;
+    spokenText: string;
+    normalize: boolean;
     onText: (t: string) => void;
     language: Language;
     onLanguage: (l: Language) => void;
     maxChars: number;
+    longestParagraph: number;
     examples: string[];
     onSubmit: () => void;
     onToast: (kind: "error" | "info" | "ok", text: string) => void;
   }
->(function Editor({ text, onText, language, onLanguage, maxChars, examples, onSubmit, onToast }, ref) {
+>(function Editor({ text, spokenText, normalize, onText, language, onLanguage, maxChars, longestParagraph, examples, onSubmit, onToast }, ref) {
   const ta = useRef<HTMLTextAreaElement>(null);
   const [showNorm, setShowNorm] = useState(false);
   const [norm, setNorm] = useState<string>("");
@@ -72,19 +75,21 @@ const Editor = forwardRef<
   // debounced "what the model reads" preview
   useEffect(() => {
     if (!showNorm) return;
-    if (!text.trim()) {
-      setNorm("");
+    if (!normalize || !spokenText.trim() || spokenText.length > maxChars) {
+      setNorm(spokenText);
+      setNormBusy(false);
       return;
     }
     setNormBusy(true);
+    let active = true;
     const id = setTimeout(() => {
-      normalizeText(text, language)
-        .then(setNorm)
-        .catch(() => setNorm("—"))
-        .finally(() => setNormBusy(false));
+      normalizeText(spokenText, language)
+        .then((value) => { if (active) setNorm(value); })
+        .catch(() => { if (active) setNorm(spokenText); })
+        .finally(() => { if (active) setNormBusy(false); });
     }, 380);
-    return () => clearTimeout(id);
-  }, [text, showNorm, language]);
+    return () => { active = false; clearTimeout(id); };
+  }, [spokenText, normalize, maxChars, showNorm, language]);
 
   const setWithCaret = (value: string, caret: number) => {
     onText(value);
@@ -203,7 +208,6 @@ const Editor = forwardRef<
           dir="auto"
           spellCheck={false}
           value={text}
-          maxLength={maxChars + 200}
           placeholder="اكتب النص هنا…"
           onChange={(e) => onText(e.target.value)}
           onKeyDown={(e) => {
@@ -234,7 +238,7 @@ const Editor = forwardRef<
       </AnimatePresence>
 
       <div className="editor-foot">
-        <CountRing n={text.length} max={maxChars} />
+        <CountRing n={longestParagraph} max={maxChars} />
         <span className="grow" />
         <span className="kbd" style={{ color: "var(--muted)", background: "var(--surface-3)" }} title="ولّد الصوت">
           Ctrl + Enter

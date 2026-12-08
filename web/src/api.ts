@@ -47,6 +47,11 @@ export interface SynthRequest {
   guidance: number;
   speed: number;
   normalize: boolean;
+  /** fixed seed for a repeatable take; null = a new take every time */
+  seed?: number | null;
+  pauseScale?: number;
+  /** takes per chunk; the server keeps the one closest to the reference voice */
+  takes?: number | null;
 }
 
 interface FileOut {
@@ -98,8 +103,44 @@ function errorText(e: unknown): string {
   if (typeof m === "string" && /ZeroGPU quota/i.test(m)) {
     return "خلصت حصة الـ GPU المجانية. سجّل دخولك على HuggingFace وافتح الـ Space من صفحته على huggingface.co عشان تستخدم حصتك.";
   }
+  if (typeof m === "string" && /input values/i.test(m)) {
+    return STALE_PAGE;
+  }
   if (typeof m === "string" && m) return m;
   return "حصل خطأ غير متوقع";
+}
+
+const SERVER_DOWN = "السيرفر مش شغال أو بيعيد التشغيل. استنى دقيقة وجرّب تاني.";
+const NETWORKISH = /fetch|network|connect|ERR_CONNECTION|Connection errored out|Could not resolve app config|Could not get API info/i;
+
+/** The error to show for a failed call. A dropped connection (often the server restarting)
+ * comes back with no message or a raw network one: check /healthz and say so plainly. */
+async function apiError(e: unknown): Promise<ApiError> {
+  if (e instanceof ApiError) return e;
+  const text = errorText(e);
+  const raw = typeof e === "string" ? e : (e as { message?: unknown } | null)?.message;
+  if (text === "حصل خطأ غير متوقع" || (typeof raw === "string" && NETWORKISH.test(raw))) {
+    const alive = await fetch(`${API_ROOT}/healthz`, { cache: "no-store", signal: AbortSignal.timeout(3000) })
+      .then((r) => r.ok).catch(() => false);
+    if (!alive) {
+      clientPromise = null; // reconnect once the server is back
+      return new ApiError(SERVER_DOWN);
+    }
+  }
+  return new ApiError(text);
+}
+
+/** Shown when this tab runs an older build than the server (it sends the old list of inputs). */
+export const STALE_PAGE = "الصفحة المفتوحة دي نسخة قديمة من البرنامج. اعمل Refresh للصفحة (Ctrl+F5) وجرّب تاني.";
+
+/** Is a newer build of the web UI being served than the one running in this tab?
+ * Compares the bundle named in a fresh index.html with the bundle this page loaded. */
+export async function newerBuildAvailable(): Promise<boolean> {
+  const mine = document.querySelector<HTMLScriptElement>('script[type="module"][src*="index-"]')?.src;
+  if (!mine) return false;                       // dev server: no hashed bundle
+  const html = await (await fetch(new URL("./", window.location.href), { cache: "no-store" })).text();
+  const served = html.match(/ui\/index-[^"']+\.js/)?.[0];
+  return !!served && !mine.endsWith(served);
 }
 
 export class ApiError extends Error {}
@@ -117,11 +158,14 @@ function payload(r: SynthRequest): unknown[] {
     r.guidance,
     r.speed,
     r.normalize,
+    r.seed ?? -1,
+    r.pauseScale ?? 1,
+    r.takes ?? null, // null: the server default (VOICETUT_TAKES)
   ];
 }
 
 async function fetchFile(f: FileOut): Promise<ArrayBuffer> {
-  const res = await fetch(f.url ?? fileUrl(f.path));
+  const res = await fetch(f.url ?? fileUrl(f.path)).catch(async (e) => { throw await apiError(e); });
   if (!res.ok) throw new ApiError(`تعذّر تحميل الصوت (${res.status})`);
   return res.arrayBuffer();
 }
@@ -132,7 +176,7 @@ export async function getInfo(): Promise<Info> {
     const r = await c.predict("/info", []);
     return (r.data as unknown[])[0] as Info;
   } catch (e) {
-    throw new ApiError(errorText(e));
+    throw await apiError(e);
   }
 }
 
@@ -142,7 +186,24 @@ export async function normalizeText(text: string, language: Language): Promise<s
     const r = await c.predict("/normalize", [text, language]);
     return String((r.data as unknown[])[0] ?? "");
   } catch (e) {
-    throw new ApiError(errorText(e));
+    throw await apiError(e);
+  }
+}
+
+export interface TimedWord {
+  text: string;
+  start: number;
+  end: number;
+}
+
+export async function wordTimestamps(audio: Blob, language: Language): Promise<TimedWord[]> {
+  try {
+    const c = await client();
+    const file = handle_file(new File([audio], "timeline.wav", { type: "audio/wav" }));
+    const result = await c.predict("/word_timestamps", [file, language]);
+    return (result.data as unknown[])[0] as TimedWord[];
+  } catch (e) {
+    throw await apiError(e);
   }
 }
 
@@ -152,7 +213,7 @@ export async function synthesize(req: SynthRequest): Promise<{ audio: ArrayBuffe
     const c = await client();
     out = (await c.predict("/synthesize", payload(req))).data as unknown[];
   } catch (e) {
-    throw new ApiError(errorText(e));
+    throw await apiError(e);
   }
   const audio = await fetchFile(out[0] as FileOut);
   return { audio, metrics: out[1] as Metrics };
@@ -167,8 +228,8 @@ export async function* streamSynth(
   req: SynthRequest,
   signal: AbortSignal,
 ): AsyncGenerator<{ audio: ArrayBuffer; metrics: Metrics }> {
-  const c = await client().catch((e) => {
-    throw new ApiError(errorText(e));
+  const c = await client().catch(async (e) => {
+    throw await apiError(e);
   });
   const job = c.submit("/stream", payload(req));
   const it = job[Symbol.asyncIterator]();
@@ -194,7 +255,7 @@ export async function* streamSynth(
           yield { audio: await fetchFile({ path }), metrics: { ...metrics, files: undefined } };
         }
       } else if (msg.type === "status") {
-        if (msg.stage === "error") throw new ApiError(errorText(msg));
+        if (msg.stage === "error") throw await apiError(msg);
         if (msg.stage === "complete") return;
       }
     }

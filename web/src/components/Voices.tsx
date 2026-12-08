@@ -79,7 +79,7 @@ function BuiltIn({
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.94 }}
                 transition={{ duration: 0.2 }}
-                className="voice"
+                className={`voice${s.speaker_id.startsWith("local_") ? " mine" : ""}`}
                 role="option"
                 aria-selected={on}
                 tabIndex={0}
@@ -90,7 +90,7 @@ function BuiltIn({
                 <span className={`avatar ${s.gender === "female" ? "female" : "male"}`}><GenderIcon gender={s.gender} /></span>
                 <span className="voice-main">
                   <b>{s.arabic_name}</b>
-                  <small>{s.tags.join(" · ") || s.speaker_name}</small>
+                  <small>{s.speaker_id.startsWith("local_") ? "صوتك الشخصي" : s.tags.join(" · ") || s.speaker_name}</small>
                 </span>
                 <button
                   className="voice-play"
@@ -124,7 +124,7 @@ function BuiltIn({
               <span className="voice-main">
                 <b>{sel.arabic_name}</b>
                 <small className="ltr" style={{ textAlign: "right" }}>
-                  {sel.speaker_name}
+                  {sel.speaker_id.startsWith("local_") ? "صوتك الشخصي" : sel.speaker_name}
                 </small>
               </span>
               <div className="tags">
