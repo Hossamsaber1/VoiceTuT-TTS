@@ -207,13 +207,117 @@ export async function wordTimestamps(audio: Blob, language: Language): Promise<T
   }
 }
 
+// ---- the server has one generation slot: tell the UI whether a request is queued or running
+export type JobState =
+  | { phase: "idle" }
+  | { phase: "waiting"; position: number | null; eta: number | null; since: number; cancellable: boolean }
+  | { phase: "running"; since: number; cancellable: boolean; progress?: JobProgress };
+
+export interface JobProgress {
+  /** 0..1, or null when only a step label is known */
+  fraction: number | null;
+  desc: string | null;
+}
+let jobState: JobState = { phase: "idle" };
+const jobListeners = new Set<(s: JobState) => void>();
+let cancelCurrent: (() => void) | null = null;
+function setJob(next: JobState) {
+  jobState = next;
+  jobListeners.forEach((l) => l(next));
+}
+export function onJobState(listener: (s: JobState) => void): () => void {
+  jobListeners.add(listener);
+  listener(jobState);
+  return () => { jobListeners.delete(listener); };
+}
+/** Cancel the request that is waiting or generating (not the live stream: that has its own stop). */
+export function cancelJob() {
+  cancelCurrent?.();
+}
+const CANCELLED = "اتلغى التوليد.";
+
+type ProgressUnit = { progress: number | null; index: number | null; length: number | null; desc: string | null };
+function readProgress(data?: ProgressUnit[]): JobProgress | undefined {
+  const p = data?.[0];
+  if (!p) return undefined;
+  const fraction = p.progress ?? (p.index != null && p.length ? p.index / p.length : null);
+  return { fraction: fraction == null ? null : Math.max(0, Math.min(1, fraction)), desc: p.desc || null };
+}
+
+function trackStatus(msg: { stage: string; position?: number; eta?: number; progress_data?: ProgressUnit[] }, since: number, cancellable: boolean) {
+  if (msg.stage === "pending" && jobState.phase !== "running") {
+    setJob({ phase: "waiting", position: msg.position ?? null, eta: msg.eta ?? null, since, cancellable });
+  } else if (msg.stage === "generating" || msg.stage === "streaming" || msg.progress_data) {
+    const started = jobState.phase === "running" ? jobState.since : Date.now();
+    const progress = readProgress(msg.progress_data) ?? (jobState.phase === "running" ? jobState.progress : undefined);
+    setJob({ phase: "running", since: started, cancellable, progress });
+  }
+}
+
+// ---- GET /status (newer servers): what the server is doing, for any client
+export interface ServerStatus {
+  busy: boolean;
+  queue: number;
+  job?: {
+    stage?: string; chunk?: number; chunks_total?: number; take?: number; takes?: number;
+    eta_seconds?: number; audio_seconds_done?: number; started_at?: number;
+  } | null;
+}
+let statusSupported = true;
+/** null when this server has no /status (older build) or is unreachable */
+export async function serverStatus(): Promise<ServerStatus | null> {
+  if (!statusSupported) return null;
+  try {
+    const res = await fetch(`${API_ROOT}/status`, { cache: "no-store", signal: AbortSignal.timeout(2500) });
+    if (res.status === 404) { statusSupported = false; return null; }
+    if (!res.ok) return null;
+    const body = await res.json() as Record<string, unknown>;
+    const queue = Number(body.queue_size ?? body.queue ?? 0) || 0;
+    return { busy: !!body.busy, queue, job: (body.job as ServerStatus["job"]) ?? null };
+  } catch {
+    return null;
+  }
+}
+
 export async function synthesize(req: SynthRequest): Promise<{ audio: ArrayBuffer; metrics: Metrics }> {
-  let out: unknown[];
+  let out: unknown[] | undefined;
+  const since = Date.now();
+  let cancelled = false;
   try {
     const c = await client();
-    out = (await c.predict("/synthesize", payload(req))).data as unknown[];
+    const job = c.submit("/synthesize", payload(req));
+    const it = job[Symbol.asyncIterator]();
+    let stop = () => {};
+    const stopped = new Promise<IteratorReturnResult<undefined>>((resolve) => {
+      stop = () => resolve({ done: true, value: undefined });
+    });
+    cancelCurrent = () => {
+      cancelled = true;
+      void job.cancel();
+      stop();
+    };
+    setJob({ phase: "waiting", position: null, eta: null, since, cancellable: true });
+    for (;;) {
+      const step = await Promise.race([it.next(), stopped]);
+      if (step.done) break;
+      const msg = step.value;
+      if (msg.type === "data") {
+        out = msg.data as unknown[];
+        break;
+      }
+      if (msg.type === "status") {
+        if (msg.stage === "error") throw msg;
+        trackStatus(msg, since, true);
+        if (msg.stage === "complete" && out) break;
+      }
+    }
+    if (cancelled) throw new ApiError(CANCELLED);
+    if (!out) throw new ApiError("السيرفر خلّص من غير ما يرجّع صوت. جرّب تاني.");
   } catch (e) {
     throw await apiError(e);
+  } finally {
+    cancelCurrent = null;
+    setJob({ phase: "idle" });
   }
   const audio = await fetchFile(out[0] as FileOut);
   return { audio, metrics: out[1] as Metrics };
@@ -242,12 +346,15 @@ export async function* streamSynth(
   });
   signal.addEventListener("abort", onAbort, { once: true });
   let played = 0;
+  const since = Date.now();
+  setJob({ phase: "waiting", position: null, eta: null, since, cancellable: false });
   try {
     while (!signal.aborted) {
       const step = await Promise.race([it.next(), aborted]);
       if (step.done) return;
       const msg = step.value;
       if (msg.type === "data") {
+        if (jobState.phase !== "running") setJob({ phase: "running", since: Date.now(), cancellable: false });
         const [file, metrics] = msg.data as [FileOut | null, Metrics];
         const paths = metrics?.files ?? (file ? [file.path] : []);
         while (played < paths.length && !signal.aborted) {
@@ -257,9 +364,11 @@ export async function* streamSynth(
       } else if (msg.type === "status") {
         if (msg.stage === "error") throw await apiError(msg);
         if (msg.stage === "complete") return;
+        trackStatus(msg, since, false);
       }
     }
   } finally {
     signal.removeEventListener("abort", onAbort);
+    setJob({ phase: "idle" });
   }
 }

@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertCircle, AudioLines, BookOpen, Languages, CheckCircle2, Info as InfoIcon, Mic2, PanelLeftClose, PanelLeftOpen, SlidersHorizontal, Sparkles, Square, Waves } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getInfo, newerBuildAvailable, streamSynth, synthesize, type Info, type Language, type Metrics, type SynthRequest, type VoiceMode } from "./api";
+import { cancelJob, getInfo, newerBuildAvailable, onJobState, serverStatus, type JobState, type ServerStatus, streamSynth, synthesize, type Info, type Language, type Metrics, type SynthRequest, type VoiceMode } from "./api";
 import { audioContext, concat, decode, encodeWav, engine, mono } from "./audio";
 import Editor, { type EditorHandle } from "./components/Editor";
 import Episodes from "./components/Episodes";
@@ -63,6 +63,23 @@ export default function App() {
   // a tab left open across an update keeps running the old code and its requests fail:
   // check for a newer build when the tab gets focus and every 5 minutes
   const [stale, setStale] = useState(false);
+  const [job, setJob] = useState<JobState>({ phase: "idle" });
+  useEffect(() => onJobState(setJob), []);
+  // what the server is doing (newer servers only): fast while we wait on it, slow otherwise
+  const [server, setServer] = useState<ServerStatus | null>(null);
+  const active = job.phase !== "idle";
+  useEffect(() => {
+    let dead = false;
+    let timer = 0;
+    const tick = async () => {
+      const s = await serverStatus();
+      if (dead) return;
+      setServer(s);
+      if (s !== null || active) timer = window.setTimeout(tick, active ? 1500 : 8000);
+    };
+    void tick();
+    return () => { dead = true; clearTimeout(timer); };
+  }, [active]);
   useEffect(() => {
     const check = () => { newerBuildAvailable().then((n) => n && setStale(true)).catch(() => {}); };
     const timer = window.setInterval(check, 5 * 60 * 1000);
@@ -345,7 +362,11 @@ export default function App() {
   };
 
   const streaming = busy && abort.current !== null;
-  const busyLabel = streaming ? "بيجهّز أول جملة…" : "بيولّد الصوت…";
+  const busyLabel = job.phase === "waiting"
+    ? `السيرفر مشغول بطلب تاني، ${job.position != null && job.position > 0 ? `دورك رقم ${job.position + 1}` : "طلبك التالي"}`
+    : job.phase === "running" && job.progress?.desc
+      ? job.progress.desc + (job.progress.fraction != null ? ` · ${Math.round(job.progress.fraction * 100)}%` : "")
+      : streaming ? "بيجهّز أول جملة…" : "بيولّد الصوت…";
 
   const isCourse = JSON.stringify(params) === JSON.stringify(COURSE_PARAMS);
   const presetLabel = isCourse ? "سرد الكورسات" : JSON.stringify(params) === JSON.stringify(DEFAULT_PARAMS) ? "افتراضي" : "مخصّص";
@@ -362,6 +383,9 @@ export default function App() {
           busy={busy}
           voice={currentVoiceName()}
           preset={presetLabel}
+          job={job}
+          server={server}
+          onCancel={cancelJob}
           value={workspace}
           onChange={(w) => { setWorkspace(w); window.scrollTo({ top: 0, behavior: "smooth" }); }}
           items={[
