@@ -1,13 +1,9 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { Eraser, Eye, Shuffle, Trash2, Type } from "lucide-react";
+import { Eye, Shuffle, Trash2 } from "lucide-react";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { normalizeText, type Language } from "../api";
-import { DIACRITICS_RE, MARKS } from "../data";
+import { HintsPanel, HintsToggle, MarksBar } from "./Tashkeel";
 import { Segmented } from "./ui";
-
-const LETTER = /[ء-ي]/;
-const MARK = /[ً-ْٰ]/;
-const SHADDA = "ّ";
 
 export interface EditorHandle {
   focus: () => void;
@@ -61,6 +57,7 @@ const Editor = forwardRef<
   const [showNorm, setShowNorm] = useState(false);
   const [norm, setNorm] = useState<string>("");
   const [normBusy, setNormBusy] = useState(false);
+  const [showHints, setShowHints] = useState(false);
 
   useImperativeHandle(ref, () => ({ focus: () => ta.current?.focus() }), []);
 
@@ -101,42 +98,6 @@ const Editor = forwardRef<
     });
   };
 
-  /** Put `mark` on the letter right before the caret (vowels replace each other, shadda toggles). */
-  const applyMark = (mark: string) => {
-    const el = ta.current;
-    if (!el) return;
-    let pos = el.selectionEnd;
-    while (pos < text.length && MARK.test(text[pos])) pos++; // caret inside a cluster -> its end
-    let start = pos;
-    while (start > 0 && MARK.test(text[start - 1])) start--;
-    const base = start - 1;
-    if (base < 0 || !LETTER.test(text[base])) {
-      onToast("info", "حط المؤشر بعد الحرف اللي عايز تشكّله");
-      el.focus();
-      return;
-    }
-    const cluster = text.slice(start, pos);
-    let shadda = cluster.includes(SHADDA);
-    let vowel = [...cluster].find((c) => c !== SHADDA) ?? "";
-    if (mark === SHADDA) shadda = !shadda;
-    else vowel = vowel === mark ? "" : mark;
-    const next = (shadda ? SHADDA : "") + vowel;
-    setWithCaret(text.slice(0, start) + next + text.slice(pos), start + next.length);
-  };
-
-  const stripMarks = () => {
-    const el = ta.current;
-    if (!el) return;
-    const { selectionStart: s, selectionEnd: e } = el;
-    if (s !== e) {
-      const mid = text.slice(s, e).replace(DIACRITICS_RE, "");
-      setWithCaret(text.slice(0, s) + mid + text.slice(e), s + mid.length);
-    } else if (MARK.test(text)) {
-      setWithCaret(text.replace(DIACRITICS_RE, ""), 0);
-      onToast("ok", "اتشال التشكيل من النص كله");
-    }
-  };
-
   const random = () => {
     if (!examples.length) return;
     let next = text;
@@ -161,6 +122,7 @@ const Editor = forwardRef<
           <Shuffle size={15} />
           <span className="lbl">جملة عشوائية</span>
         </button>
+        <HintsToggle on={showHints} onToggle={() => setShowHints((v) => !v)} />
         <button className="tool" aria-pressed={showNorm} onClick={() => setShowNorm((v) => !v)} title="النص زي ما الموديل هيقراه">
           <Eye size={15} />
           <span className="lbl">النص المقروء</span>
@@ -170,36 +132,7 @@ const Editor = forwardRef<
         </button>
       </div>
 
-      <div className="marks" role="toolbar" aria-label="التشكيل">
-        <span className="marks-label">
-          <Type size={14} />
-          شكّل
-        </span>
-        {MARKS.map((m) => (
-          <motion.button
-            key={m.char}
-            className="mark"
-            whileTap={{ scale: 0.88 }}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => applyMark(m.char)}
-            aria-label={m.name}
-          >
-            {"◌" + m.char}
-            <span className="tip">{m.name}</span>
-          </motion.button>
-        ))}
-        <span className="marks-sep" />
-        <motion.button
-          className="mark text"
-          whileTap={{ scale: 0.94 }}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={stripMarks}
-          title="امسح التشكيل من الجزء المحدد (أو من النص كله)"
-        >
-          <Eraser size={14} />
-          امسح التشكيل
-        </motion.button>
-      </div>
+      <MarksBar taRef={ta} text={text} onText={onText} onToast={onToast} />
 
       <div className="textarea-wrap">
         <textarea
@@ -218,6 +151,8 @@ const Editor = forwardRef<
           }}
         />
       </div>
+
+      <HintsPanel show={showHints} taRef={ta} text={text} arabic={language === "arz"} />
 
       <AnimatePresence initial={false}>
         {showNorm && (

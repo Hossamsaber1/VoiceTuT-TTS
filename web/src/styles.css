@@ -514,6 +514,32 @@ svg {
   word-break: break-word;
 }
 
+.hint-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 168px;
+  overflow-y: auto;
+}
+
+.hint-chip {
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.6;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.hint-chip:hover,
+.hint-chip:focus-visible {
+  border-color: var(--accent-text);
+  color: var(--accent-text);
+}
+
 .editor-foot {
   display: flex;
   align-items: center;
@@ -3841,4 +3867,21 @@ label.check {
   .on-air-job {
     display: none;
   }
+}
+
+.part-tashkeel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.part-tashkeel .marks {
+  flex: 1;
+  margin: 0;
+}
+
+.part-card .hints-box {
+  margin-inline: 0;
 }

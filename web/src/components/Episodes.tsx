@@ -6,6 +6,7 @@ import {
 import { synthesize } from "../api";
 import { exportBackup, exportEpisode, importBackup, loadCourses, makePauseDraft, saveCourses, splitEpisode, type Course, type Episode, type EpisodePart } from "../episodes";
 import { readLocal, writeLocal } from "../session";
+import { HintsPanel, HintsToggle, MarksBar } from "./Tashkeel";
 
 type View = { courseId?: string; episodeId?: string };
 const VIEW_KEY = "voicetut-courses-view";
@@ -117,6 +118,8 @@ export default function Episodes({ maxChars, editorText, capture, blocked, onWor
   const [preview, setPreview] = useState<{ blob?: Blob; url: string }>({ url: "" });
   const [pauseTarget, setPauseTarget] = useState(0.3);
   const previewPlayer = useRef<HTMLAudioElement>(null);
+  const partText = useRef<HTMLTextAreaElement>(null);
+  const [showHints, setShowHints] = useState(false);
   const backupInput = useRef<HTMLInputElement>(null);
   const previewPosition = useRef({ seconds: 0, playing: false });
 
@@ -629,10 +632,15 @@ export default function Episodes({ maxChars, editorText, capture, blocked, onWor
               <IconAction label="اعمل نسخة" disabled={disabled} onClick={() => void duplicatePart(part)}><Copy size={15} /></IconAction>
               <IconAction label="امسح الجزء" danger disabled={disabled} onClick={() => deletePart(part, partIndex)}><Trash2 size={15} /></IconAction>
             </div>
+            <div className="part-tashkeel">
+              <MarksBar taRef={partText} text={edit} onText={setEdit} disabled={disabled} />
+              <HintsToggle on={showHints} onToggle={() => setShowHints((v) => !v)} />
+            </div>
             <div className="text-box">
-              <textarea className="field episode-text" aria-label="نص الجزء" dir="auto" rows={10} value={edit} disabled={disabled} onChange={(e) => setEdit(e.target.value)} />
+              <textarea ref={partText} className="field episode-text" aria-label="نص الجزء" dir="auto" rows={10} value={edit} disabled={disabled} onChange={(e) => setEdit(e.target.value)} />
               <span className={`counter num ltr${edit.trim().length > maxChars ? " over" : ""}`}>{edit.trim().length} / {maxChars}</span>
             </div>
+            <HintsPanel show={showHints} taRef={partText} text={edit} />
             <div className="part-toolbar">
               <button className="btn-primary sm" disabled={disabled || !edit.trim()} onClick={() => void generate()}>
                 <Sparkles size={15} /> {part.draft || part.approved ? "ولّد تجربة جديدة" : "ولّد الجزء"}</button>
