@@ -21,7 +21,6 @@ Run:
 
 Environment:
     VOICETUT_AUTH        "user:password" -> HTTP Basic auth on every page and API call
-    VOICETUT_LEXICON     pronunciation rules file ('term => reading' per line)
     VOICETUT_OUTPUT_TTL  seconds to keep generated wav files (default 3600)
     VOICETUT_TAKES       default takes per chunk for reference voices (best kept; needs speechbrain)
 """
@@ -728,12 +727,6 @@ def load_tts(model: Optional[str] = None, mock: Optional[bool] = None):
             tts.registry = SpeakerRegistry(local_voices)
         else:
             tts.registry.load_file(local_voices)
-    lexicon = os.environ.get("VOICETUT_LEXICON")
-    if lexicon:
-        from .pronunciation import load_rules
-        rules = load_rules(lexicon)
-        tts.normalizer.add_pronunciations(rules)
-        log.info(f"Loaded {len(rules)} pronunciation rules from {lexicon}")
     _STATE.update(tts=tts, device=device)
     return tts
 

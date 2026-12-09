@@ -23,7 +23,6 @@ export interface Course {
   name: string;
   voice: string;
   profile: Omit<SynthRequest, "text">;
-  pronunciation: string;
   episodes: Episode[];
 }
 

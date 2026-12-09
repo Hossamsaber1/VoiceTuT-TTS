@@ -332,7 +332,7 @@ class VoiceTutTTS:
         self.model = model
         self.sampling_rate = model.sampling_rate
         self.registry = registry
-        self.normalizer = normalizer or ArabicNormalizer(NormalizerConfig(speak_terms=True))
+        self.normalizer = normalizer or ArabicNormalizer(NormalizerConfig())
         self.language = resolve_language(language)
 
     # ------------------------------------------------------------------ loading
@@ -380,7 +380,7 @@ class VoiceTutTTS:
             log.warning("No references.json found — built-in speakers disabled "
                         "(custom voice cloning still works).")
 
-        norm = ArabicNormalizer(normalizer_config or NormalizerConfig(speak_terms=True))
+        norm = ArabicNormalizer(normalizer_config or NormalizerConfig())
         return cls(model, registry=registry, normalizer=norm, language=language)
 
     @staticmethod

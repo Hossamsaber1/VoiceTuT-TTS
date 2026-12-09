@@ -5,7 +5,6 @@ import {
 } from "lucide-react";
 import { synthesize } from "../api";
 import { exportBackup, exportEpisode, importBackup, loadCourses, makePauseDraft, saveCourses, splitEpisode, type Course, type Episode, type EpisodePart } from "../episodes";
-import { applyPronunciation, pronunciationRules } from "../pronunciation";
 import { readLocal, writeLocal } from "../session";
 
 type View = { courseId?: string; episodeId?: string };
@@ -95,7 +94,7 @@ function IconAction({ label, onClick, disabled, danger, children }: {
 export default function Episodes({ maxChars, editorText, capture, blocked, onWorking, onStudio }: {
   maxChars: number;
   editorText: string;
-  capture: () => Pick<Course, "voice" | "profile" | "pronunciation">;
+  capture: () => Pick<Course, "voice" | "profile">;
   blocked: boolean;
   onWorking: (working: boolean) => void;
   onStudio: (source: { audio: Blob; name: string; course: Course; commit: (audio: Blob) => Promise<void> }) => void;
@@ -201,11 +200,10 @@ export default function Episodes({ maxChars, editorText, capture, blocked, onWor
     changeParts((parts) => parts.map((item) => item.id === part?.id ? update(item) : item));
 
   const generatePart = async (project: Course, text: string) => {
-    const spoken = applyPronunciation(text, pronunciationRules(project.pronunciation));
-    if (spoken.length > maxChars) throw new Error("نص المقطع بعد قاموس النطق أطول من الحد. قلّل النص أو انقل الباقي لمقطع جديد.");
+    if (text.length > maxChars) throw new Error("نص المقطع أطول من الحد. قلّل النص أو انقل الباقي لمقطع جديد.");
     if (project.profile.voiceMode === "speaker" && !project.profile.speaker) throw new Error("احفظ إعدادات فيها صوت للمشروع.");
     if (project.profile.voiceMode === "clone" && !project.profile.refAudio) throw new Error("احفظ تسجيل مرجعي للمشروع.");
-    const result = await synthesize({ ...project.profile, text: spoken });
+    const result = await synthesize({ ...project.profile, text });
     return new Blob([result.audio], { type: "audio/wav" });
   };
 

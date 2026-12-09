@@ -28,12 +28,9 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
-from .pronunciation import Pronunciations, load_rules
-from .terms import BUILTIN_LEXICON, TermReader
-
 # Arabic presentation forms (U+FB50-FDFF, U+FE70-FEFF) are the shaped glyphs PDFs and some
 # apps put on the clipboard ("ﻟﺴﻼم" for "لسلام"). They look right on screen but are other
-# characters to the model, the lexicon and the term reader.
+# characters to the model.
 _PRESENTATION_FORMS_RE = re.compile(r"[ﭐ-﷿ﹰ-﻿]+")
 
 
@@ -362,15 +359,7 @@ def context_language(text: str, start: int, end: int, default: str = "ar") -> st
 # --------------------------------------------------------------------------- tech terms
 # Course narration for DevOps / software: engineers read these in English even inside an
 # Egyptian sentence, and digit by digit where that is the habit (ports, versions).
-TECH_WORDS = {
-    "CI/CD": "CI CD", "k8s": "Kubernetes", "K8s": "Kubernetes", "K8S": "Kubernetes",
-    "kubectl": "kube control", "nginx": "engine x", "Nginx": "engine x", "NGINX": "engine x",
-    "PostgreSQL": "Postgres", "postgresql": "Postgres", "IaC": "infrastructure as code",
-    "&&": " and ", "||": " or ", "->": " to ", "=>": " to ",
-}
-_TECH_WORDS_RE = re.compile(
-    "|".join(rf"(?<![\w/]){re.escape(k)}(?![\w/])" if k[0].isalnum() else re.escape(k)
-             for k in sorted(TECH_WORDS, key=len, reverse=True)))
+# English words themselves are left as written for the model.
 # v1.2.3 / 1.27.4 (two or more dots: never a date or a decimal)
 VERSION_RE = re.compile(r"(?<![\w.])(v|V)?(\d+(?:\.\d+){2,3})(?![\w.])")
 IP_RE = re.compile(r"(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w.])")
@@ -414,14 +403,7 @@ class NormalizerConfig:
     expand_contacts: bool = True       # email / url / @handle / phone
     expand_abbreviations: bool = True
     keep_latin: bool = True            # leave other English words for code-switching
-    expand_tech: bool = True           # versions, ports, paths, CI/CD, k8s ... the way engineers say them
-    lexicon_path: Optional[str] = None  # 'term => reading' rules applied first (see pronunciation.py)
-    # Read English tech terms the way an Egyptian instructor says them (see terms.py): the
-    # built-in lexicon, plurals, acronyms spelled letter by letter, and `unknown_terms` for the
-    # rest ('latin' keeps them as written, 'arabic' transliterates). The TTS engine turns it on.
-    speak_terms: bool = False
-    unknown_terms: str = "latin"
-    terms_lexicon: Optional[str] = BUILTIN_LEXICON
+    expand_tech: bool = True           # versions, ports, IPs, paths the way engineers say them
 
 
 class ArabicNormalizer:
@@ -444,16 +426,6 @@ class ArabicNormalizer:
         self._names: Dict[str, str] = {}
         if self.cfg.transliterate_names and self.cfg.names_csv:
             self._load_names(self.cfg.names_csv)
-        self.pronunciations = Pronunciations(
-            load_rules(self.cfg.lexicon_path) if self.cfg.lexicon_path else None)
-        self.terms = (TermReader(self.cfg.terms_lexicon, unknown=self.cfg.unknown_terms,
-                                 names=lambda w: self._names.get(w.lower()))
-                      if self.cfg.speak_terms else None)
-
-    def add_pronunciations(self, rules: Dict[str, str]) -> None:
-        """Add 'term -> reading' rules (e.g. {'Kubernetes': 'كوبرنيتيس'}), applied before
-        any other normalization step."""
-        self.pronunciations.update(rules)
 
     # ---------------------------------------------------------------- names
     def _load_names(self, path: str) -> None:
@@ -522,9 +494,8 @@ class ArabicNormalizer:
         return text
 
     def expand_tech(self, text: str, lang: str = "ar") -> str:
-        """Read versions, ports, file paths and common DevOps shorthands the way engineers say
-        them (in English, also inside Egyptian sentences)."""
-        text = _TECH_WORDS_RE.sub(lambda m: TECH_WORDS[m.group(0)], text)
+        """Read versions, ports, IPs and file paths the way engineers say them (in English,
+        also inside Egyptian sentences)."""
         text = PATH_RE.sub(lambda m: _say_path(m.group(0)), text)
         text = HOST_PORT_RE.sub(lambda m: f"{m.group(1)} port {_digits_en(m.group(2))}", text)
         text = PORT_RE.sub(lambda m: f"{m.group(1)} {_digits_en(m.group(2))}", text)
@@ -596,7 +567,6 @@ class ArabicNormalizer:
             return ""
         lang = "en" if str(language).lower().startswith("en") else "ar"
         text = fold_presentation_forms(text)
-        text = self.pronunciations.apply(text)
         text = self.normalize_orthography(text)
         if self.cfg.expand_abbreviations:
             text = self.expand_abbreviations(text, lang)
@@ -605,8 +575,6 @@ class ArabicNormalizer:
             text = self.expand_contacts(text, lang)
         if self.cfg.expand_tech:
             text = self.expand_tech(text, lang)
-        if self.terms is not None and lang != "en":   # English terms -> their Egyptian reading
-            text = self.terms.read(text)
         if self.cfg.expand_dates_times:
             text = self.expand_dates_times(text, lang)
         if self.cfg.expand_currency:
@@ -619,22 +587,6 @@ class ArabicNormalizer:
         return re.sub(r"\s+", " ", text).strip()
 
     __call__ = normalize
-
-    def explain_terms(self, text: str, language: str = "arz") -> List[tuple]:
-        """(term, reading, source) for every English term of `text`, as `normalize` reads it."""
-        lang = "en" if str(language).lower().startswith("en") else "ar"
-        reader = self.terms or TermReader(self.cfg.terms_lexicon, unknown=self.cfg.unknown_terms,
-                                          names=lambda w: self._names.get(w.lower()))
-        text = self.normalize_orthography(self.pronunciations.apply(text))
-        if self.cfg.expand_abbreviations:
-            text = self.expand_units(self.expand_abbreviations(text, lang), lang)
-        if self.cfg.expand_contacts:
-            text = self.expand_contacts(text, lang)
-        if self.cfg.expand_tech:
-            text = self.expand_tech(text, lang)
-        report: List[tuple] = []
-        reader.read(text, report)
-        return report
 
 
 # --------------------------------------------------------------------------- demo / self-test

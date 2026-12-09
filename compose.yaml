@@ -24,8 +24,6 @@ services:
       VOICETUT_CKPT: ${VOICETUT_CKPT:-}
       # "user:password" to require a login before anyone on your network can use it
       VOICETUT_AUTH: ${VOICETUT_AUTH:-}
-      # pronunciation rules file inside the container, e.g. /app/voicetut_tts/local_voices/lexicon.txt
-      VOICETUT_LEXICON: ${VOICETUT_LEXICON:-}
       # takes per chunk for reference voices; the one closest to the reference is kept
       VOICETUT_TAKES: ${VOICETUT_TAKES:-3}
       # GPU memory this container may use, in GB (empty or 0 = no cap)
@@ -52,7 +50,6 @@ services:
       VOICETUT_PORT: "7860"
       VOICETUT_CKPT: ${VOICETUT_CKPT:-}
       VOICETUT_AUTH: ${VOICETUT_AUTH:-}
-      VOICETUT_LEXICON: ${VOICETUT_LEXICON:-}
       VOICETUT_TAKES: ${VOICETUT_TAKES:-3}
       VOICETUT_MAX_VRAM_GB: ${VOICETUT_LAB_MAX_VRAM_GB:-3}
       VOICETUT_VOICECHECK_DEVICE: ${VOICETUT_VOICECHECK_DEVICE:-auto}

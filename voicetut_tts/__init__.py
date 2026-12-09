@@ -13,7 +13,6 @@ from .engine import (
 from .normalization import (
     ArabicNormalizer, NormalizerConfig, number_to_arabic_words, strip_diacritics,
 )
-from .pronunciation import Pronunciations, load_rules, parse_rules
 from .speakers import Speaker, SpeakerRegistry
 
 __version__ = "0.2.0"
@@ -25,9 +24,6 @@ __all__ = [
     "NormalizerConfig",
     "number_to_arabic_words",
     "strip_diacritics",
-    "Pronunciations",
-    "parse_rules",
-    "load_rules",
     "Speaker",
     "SpeakerRegistry",
     "split_sentences",

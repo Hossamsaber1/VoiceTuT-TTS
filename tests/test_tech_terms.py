@@ -6,10 +6,6 @@ N = ArabicNormalizer()
 
 
 @pytest.mark.parametrize("text, spoken", [
-    ("نعمل CI/CD pipeline", "نعمل CI CD pipeline"),
-    ("نشغل k8s cluster", "نشغل Kubernetes cluster"),
-    ("kubectl get pods", "kube control get pods"),
-    ("نسطب nginx", "نسطب engine x"),
     ("نزلنا v1.2.3", "نزلنا version one point two point three"),
     ("version v1.2.3", "version one point two point three"),
     ("نسخة 1.27.4", "نسخة one point twenty-seven point four"),
@@ -20,10 +16,14 @@ N = ArabicNormalizer()
     ("السيرفر 10.0.0.12", "السيرفر ten dot zero dot zero dot twelve"),
     ("الملف /etc/nginx/nginx.conf", "الملف slash etc slash nginx slash nginx dot conf"),
     ("شغل ./deploy.sh", "شغل dot slash deploy dot sh"),
-    ("make build && make test", "make build and make test"),
 ])
 def test_engineers_reading(text, spoken):
     assert N(text) == spoken
+
+
+@pytest.mark.parametrize("text", ["نشغل k8s cluster", "kubectl get pods", "نسطب nginx"])
+def test_english_words_go_to_the_model_as_written(text):
+    assert N(text) == text
 
 
 @pytest.mark.parametrize("text", [

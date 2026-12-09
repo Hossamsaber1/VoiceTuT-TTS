@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertCircle, AudioLines, BookOpen, Languages, CheckCircle2, Info as InfoIcon, Mic2, PanelLeftClose, PanelLeftOpen, SlidersHorizontal, Sparkles, Square, Waves } from "lucide-react";
+import { AlertCircle, AudioLines, BookOpen, CheckCircle2, Info as InfoIcon, Mic2, PanelLeftClose, PanelLeftOpen, SlidersHorizontal, Sparkles, Square, Waves } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cancelJob, getInfo, newerBuildAvailable, onJobState, serverStatus, type JobState, type ServerStatus, streamSynth, synthesize, type Info, type Language, type Metrics, type SynthRequest, type VoiceMode } from "./api";
 import { audioContext, concat, decode, encodeWav, engine, mono } from "./audio";
@@ -12,13 +12,12 @@ import Studio, { type StudioSource } from "./components/Studio";
 import { Segmented } from "./components/ui";
 import Voices, { type RefClip } from "./components/Voices";
 import { stopPreview, useTheme, useToasts } from "./hooks";
-import { applyPronunciation, DEFAULT_PRONUNCIATION, pronunciationRules } from "./pronunciation";
 import { loadValue, persistStorage, readLocal, saveValue, writeLocal } from "./session";
 
 type GenMode = "generate" | "stream";
 type Workspace = "generate" | "courses" | "studio";
 const WORKSPACE_KEY = "voicetut-workspace";
-type Panel = "voice" | "settings" | "lexicon";
+type Panel = "voice" | "settings";
 const PANEL_KEY = "voicetut-panel";
 const HIDDEN_KEY = "voicetut-panel-hidden";
 
@@ -104,17 +103,13 @@ export default function App() {
     readLocal<Workspace>(WORKSPACE_KEY, "generate", (v) => v === "generate" || v === "courses" || v === "studio"));
   useEffect(() => writeLocal(WORKSPACE_KEY, workspace), [workspace]);
   const [panel, setPanel] = useState<Panel>(() =>
-    readLocal<Panel>(PANEL_KEY, "voice", (v) => v === "voice" || v === "settings" || v === "lexicon"));
+    readLocal<Panel>(PANEL_KEY, "voice", (v) => v === "voice" || v === "settings"));
   useEffect(() => writeLocal(PANEL_KEY, panel), [panel]);
   // the voice + settings panel takes room the courses page needs: hidden there unless asked for
   const [hiddenPanel, setHiddenPanel] = useState<Record<Workspace, boolean>>(() =>
     readLocal(HIDDEN_KEY, { generate: false, courses: true, studio: false }, (v) => !!v && typeof v === "object"));
   useEffect(() => writeLocal(HIDDEN_KEY, hiddenPanel), [hiddenPanel]);
   const inspectorOpen = !hiddenPanel[workspace];
-  const [pronunciation, setPronunciation] = useState(() => {
-    try { return localStorage.getItem("voicetut-pronunciation") ?? DEFAULT_PRONUNCIATION; }
-    catch { return DEFAULT_PRONUNCIATION; }
-  });
 
   const [run, setRun] = useState<RunState>("idle");
   const [metrics, setMetrics] = useState<Metrics | null>(null);
@@ -161,12 +156,11 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem("voicetut-params", JSON.stringify(params));
-      localStorage.setItem("voicetut-pronunciation", pronunciation);
       if (speaker) localStorage.setItem("voicetut-speaker", speaker);
     } catch {
       /* ignore */
     }
-  }, [params, speaker, pronunciation]);
+  }, [params, speaker]);
 
   // ---- keep the session across reloads: text + settings now, audio once restored
   const [restored, setRestored] = useState(false);
@@ -234,18 +228,13 @@ export default function App() {
   const maxChars = info?.max_chars ?? 3000;
   const paragraphs = text.trim().split(/\r?\n[^\S\r\n]*\r?\n/).map((p) => p.trim()).filter(Boolean);
   const selectedParagraph = Math.min(paragraphIndex, Math.max(0, paragraphs.length - 1));
-  let rules = new Map<string, string>();
-  let pronunciationError = "";
-  try { rules = pronunciationRules(pronunciation); }
-  catch (error) { pronunciationError = (error as Error).message; }
-  const pronounce = (t: string) => applyPronunciation(t, rules);
   const paragraphKey = (index: number) => JSON.stringify([
-    index, pronounce(paragraphs[index] ?? ""), language, voiceMode,
+    index, paragraphs[index] ?? "", language, voiceMode,
     voiceMode === "speaker" ? speaker : [clip?.url, refText], params,
   ]);
   const paragraphClip = paragraphClips[paragraphKey(selectedParagraph)];
   const requestFor = (t: string): SynthRequest => ({
-    text: pronounce(t), language, voiceMode, speaker,
+    text: t, language, voiceMode, speaker,
     refAudio: clip?.wav ?? null, refText,
     numStep: params.numStep, guidance: params.guidance,
     speed: params.speed, normalize: params.normalize,
@@ -276,8 +265,6 @@ export default function App() {
     stopPreview();
     audioContext(); // unlock audio inside the click gesture
     const req = requestFor(t);
-    if (pronunciationError) return push("error", pronunciationError);
-    if (req.text.length > maxChars) return push("error", "النص بعد قواعد النطق أطول من الحد المسموح.");
     const voice = currentVoiceName();
     setRun("busy");
     setMetrics(null);
@@ -416,7 +403,7 @@ export default function App() {
             <Editor
               ref={editor}
               text={text}
-              spokenText={pronounce(text)}
+              spokenText={text}
               normalize={params.normalize}
               onText={setText}
               language={language}
@@ -499,17 +486,15 @@ export default function App() {
                 if ((voiceMode === "speaker" && !speaker) || (voiceMode === "clone" && !clip)) {
                   throw new Error("اختار صوت المشروع الأول.");
                 }
-                pronunciationRules(pronunciation);
                 const { text: _, ...profile } = requestFor("");
-                return { voice: currentVoiceName(), profile, pronunciation };
+                return { voice: currentVoiceName(), profile };
               }}
               onStudio={({ audio, name, course, commit }) => {
                 setStudioSource({ audio, name, commit, language: course.profile.language,
                   synthesize: async (replacement) => {
-                    const spoken = applyPronunciation(replacement, pronunciationRules(course.pronunciation));
-                    if (spoken.length > maxChars) throw new Error("نص التصحيح أطول من الحد.");
+                    if (replacement.length > maxChars) throw new Error("نص التصحيح أطول من الحد.");
                     setStudioGenerating(true);
-                    try { return (await synthesize({ ...course.profile, text: spoken })).audio; }
+                    try { return (await synthesize({ ...course.profile, text: replacement })).audio; }
                     finally { setStudioGenerating(false); }
                   },
                 });
@@ -526,14 +511,13 @@ export default function App() {
               language={language}
               source={studioSource}
               synthesize={async (replacement) => {
-                if (pronunciationError) throw new Error(pronunciationError);
                 if (!info) throw new Error("السيرفر لسه مش جاهز.");
                 if (voiceMode === "speaker" && !speaker) throw new Error("اختار الصوت اللي سجلت بيه.");
                 if (voiceMode === "clone" && !clip) throw new Error("ارفع مرجع الصوت الأول.");
                 setStudioGenerating(true);
                 try {
                   const request = requestFor(replacement);
-                  if (request.text.length > maxChars) throw new Error("النص بعد قواعد النطق أطول من الحد المسموح.");
+                  if (request.text.length > maxChars) throw new Error(`النص أطول من ${maxChars} حرف`);
                   return (await synthesize(request)).audio;
                 } finally {
                   setStudioGenerating(false);
@@ -552,7 +536,6 @@ export default function App() {
               options={[
                 { value: "voice", label: "الصوت", icon: <Mic2 size={15} /> },
                 { value: "settings", label: "الإعدادات", icon: <SlidersHorizontal size={15} /> },
-                { value: "lexicon", label: "النطق", icon: pronunciationError ? <AlertCircle size={15} className="icon-bad" /> : <Languages size={15} /> },
               ]}
             />
             <div className="inspector-body">
@@ -572,25 +555,6 @@ export default function App() {
             </div>
             <div className="pane" hidden={panel !== "settings"}>
             <Settings value={params} onChange={setParams} />
-            </div>
-            <div className="pane" hidden={panel !== "lexicon"}>
-            <section className="card" aria-labelledby="pronunciation-title">
-              <div className="card-head">
-                <h2 id="pronunciation-title"><Languages size={16} /> قاموس النطق</h2>
-                <span className="grow" />
-                <span className={`count-pill${pronunciationError ? " bad" : ""}`}>
-                  {pronunciationError ? "فيه خطأ" : `${rules.size} قاعدة`}
-                </span>
-              </div>
-              <div className="side-body">
-                <p className="hint">قاعدة في كل سطر: <code dir="ltr">النص =&gt; طريقة النطق</code>. بتتطبق على التوليد والكورسات والاستوديو.</p>
-                <textarea className="field mono" dir="auto" rows={14} maxLength={5000} spellCheck={false}
-                  aria-label="قواعد النطق" aria-invalid={!!pronunciationError}
-                  value={pronunciation} onChange={(event) => setPronunciation(event.target.value)}
-                  placeholder="Pipeline => بايبلاين" />
-                {pronunciationError && <p className="field-error" role="alert">{pronunciationError}</p>}
-              </div>
-            </section>
             </div>
             </div>
           </aside>

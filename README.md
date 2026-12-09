@@ -45,7 +45,6 @@ container when you need a specific checkpoint.
 | Variable | Effect |
 |---|---|
 | `VOICETUT_AUTH=user:password` | HTTP Basic auth on every page and API call. Set it before exposing the app to a network. |
-| `VOICETUT_LEXICON=path` | Your pronunciation rules, one `term => reading` per line, applied before normalization and before the built-in tech lexicon. |
 | `VOICETUT_OUTPUT_TTL=3600` | Seconds to keep generated WAV files in the temp folder before they are deleted. |
 | `VOICETUT_MOCK=1` | Synthetic audio, no model or GPU (UI work). |
 | `VOICETUT_MAX_VRAM_GB=4` | Caps the GPU memory of the server (default 4 in compose). A long episode with 3 takes peaks at about 2.3 GB. |
@@ -78,9 +77,7 @@ Both fit on an 8 GB card together. The lab uses the same image, code and voices.
 - **Consistent voice across a long script**: any reference voice (an uploaded clip or a saved speaker in `voicetut_tts/local_voices/`) is encoded once and reused for every chunk; chunk joins are trimmed and every chunk is matched to the same loudness.
 - **Repeatable takes**: `seed=` (UI: *Lock delivery*) gives the same delivery for the same text, so one part can be regenerated without changing its tone.
 - **Pacing**: `pause_scale=` stretches the silences at sentence, line and paragraph breaks. The UI's *Course narration* preset sets 48 steps, speed 0.95, pauses 1.3x and a fixed seed.
-- **Tech terms**: write English terms in Latin letters, the way you explain (`بعمل build لل image`, `هنشرح ال architecture`). A built-in lexicon of ~750 IT / DevOps / cloud / AI / Linux / networking terms (`voicetut_tts/data/tech_lexicon.txt`) reads each one the way an Egyptian instructor says it. It also covers plurals (`Pods`), the article forms `ال/الـ/لل/بال/بـ` before a term, and common typos (`digram`, `kubernates`). Acronyms it doesn't list are spelled with Arabic letter names (`IAM` → آي إيه إم; `EC2`, `S3`, `IPv4`, `HTTP/2` read naturally). Versions, ports, IPs and file paths are read the way engineers say them.
-- **Check a script's terms before rendering**: `voicetut-voice check-terms script.txt` lists every English term with its reading and flags the ones no lexicon knows.
-- **Pronunciation rules**: `--lexicon rules.txt` (CLI), `VOICETUT_LEXICON` (server), or `ArabicNormalizer.add_pronunciations()`. Your rules are case-insensitive and win over the built-in lexicon.
+- **Tech terms**: write English terms in Latin letters, the way you explain (`بعمل build لل image`, `هنشرح ال architecture`). They go to the model as written, with no dictionary in between. Versions, ports, IPs and file paths are read the way engineers say them. Text pasted from a PDF (Arabic presentation-form glyphs) is folded back to plain letters first.
 - **Reference check**: `voicetut-voice analyze my_voice.wav` reports level, noise (SNR), clipping and pauses; `voicetut-voice prepare in.wav out.wav` cleans it without cutting words.
 - **Courses workspace** in the web UI: split episodes into parts, generate, A/B, approve, fix one word in the Studio, export one WAV per episode, and back up / restore every course as a single JSON file. The working text, voice and last takes survive a page reload.
 

@@ -237,28 +237,6 @@ def _print_report(path: str, r: Report, as_json: bool) -> None:
         print(f"  {line}")
 
 
-def _check_terms(args) -> int:
-    from .normalization import ArabicNormalizer, NormalizerConfig
-    from .terms import check_terms
-    cfg = NormalizerConfig(lexicon_path=args.lexicon, speak_terms=True)
-    if args.unknown:
-        cfg.unknown_terms = args.unknown
-    with open(args.script, encoding="utf-8-sig") as f:
-        rows = check_terms(f.read(), ArabicNormalizer(cfg))
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except AttributeError:
-        pass
-    width = max((len(t) for t, _, _ in rows), default=4)
-    for term, reading, how in rows:
-        flag = "  <- check" if how in ("unknown", "transliterated") else ""
-        print(f"{term:<{width}}  {reading}  [{how}]{flag}")
-    unknown = sum(how in ("unknown", "transliterated") for _, _, how in rows)
-    print(f"\n{len(rows)} terms, {unknown} not in any lexicon"
-          + (": add them to your lexicon as 'term => reading' if they sound wrong." if unknown else "."))
-    return 0
-
-
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="voicetut-voice", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -270,15 +248,7 @@ def main(argv=None) -> int:
     b.add_argument("output")
     b.add_argument("--max-pause", type=float, default=MAX_INNER_PAUSE)
     b.add_argument("--target-dbfs", type=float, default=TARGET_RMS_DBFS)
-    t = sub.add_parser("check-terms", help="List the English terms of a script and how they will be read.")
-    t.add_argument("script", help="UTF-8 text file")
-    t.add_argument("--lexicon", help="your own 'term => reading' rules (applied first)")
-    t.add_argument("--unknown", choices=("latin", "arabic"), default=None,
-                   help="how to read terms that are in no lexicon (default: the engine's)")
     args = p.parse_args(argv)
-
-    if args.cmd == "check-terms":
-        return _check_terms(args)
 
     if args.cmd == "analyze":
         ok = True
